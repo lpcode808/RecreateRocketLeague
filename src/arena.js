@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { FIELD as F, BLUE, ORANGE, PAD_POSITIONS } from './config.js';
 import { box, cylinder, material, glow, tube, canvasTexture, labelTexture } from './assets.js';
-import { cornerRamp } from './arena-geometry.js';
+import { arenaCurves } from './arena-geometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // Stadium architecture never moves. Combine opaque parts sharing a material;
 // keep transparent cage surfaces and animated boost pads independently sorted.
@@ -75,14 +75,14 @@ export function createArena(scene){
     for(let x=-half;x<half;x+=3)tube(arena,[[x,0,s*(F.z+F.goalDepth)],[x,F.goalHeight,s*(F.z+F.goalDepth)],[x,F.goalHeight,s*F.z]],.025,frame);
     box(arena,[F.goalWidth,.06,.2],[0,.035,s*F.z],material(0xffffff));
   }
-  // Quarter-pipe mesh: exactly the same samples build the Rapier ramp colliders.
-  const rampMat=material(0x365b34,.1,.85);
-  for(const axis of ['x','z'])for(const sign of [-1,1]){
-    const lengths=axis==='x'?[[-F.z+F.corner,F.z-F.corner]]:[[-F.x+F.corner,-F.goalWidth/2],[F.goalWidth/2,F.x-F.corner]];
-    for(const [start,end] of lengths){const pos=[],idx=[];for(let i=0;i<=16;i++){const a=i/16*Math.PI/2,d=F.ramp*Math.sin(a),y=F.ramp*(1-Math.cos(a));for(const l of [start,end])pos.push(...(axis==='x'?[sign*(F.x-F.ramp+d),y,l]:[l,y,sign*(F.z-F.ramp+d)]));}for(let i=0;i<16;i++){const j=i*2;idx.push(j,j+1,j+2,j+1,j+3,j+2);}const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));geo.setIndex(idx);geo.computeVertexNormals();const m=new T.Mesh(geo,rampMat.clone());m.material.side=T.DoubleSide;m.receiveShadow=true;arena.add(m);}
+  // Wall curves: exactly the same samples build the Rapier colliders. The floor curves
+  // are turf; the ceiling curves are part of the transparent cage.
+  const rampMat=material(0x365b34,.1,.85),canopy=new T.MeshBasicMaterial({color:0x9fc4e6,transparent:true,opacity:.07,side:T.DoubleSide,depthWrite:false});rampMat.side=T.DoubleSide;
+  for(const {top,vertices,indices}of arenaCurves()){
+    const geo=new T.BufferGeometry();geo.setAttribute('position',new T.BufferAttribute(vertices,3));geo.setIndex(new T.BufferAttribute(indices,1));geo.computeVertexNormals();
+    const m=new T.Mesh(geo,top?canopy:rampMat.clone());m.receiveShadow=!top;arena.add(m);
   }
   // Three stacked, continuous seating bowls and luminous ribbon boards.
-  for(const sx of[-1,1])for(const sz of[-1,1]){const {vertices,indices}=cornerRamp(sx,sz),geo=new T.BufferGeometry();geo.setAttribute('position',new T.BufferAttribute(vertices,3));geo.setIndex(new T.BufferAttribute(indices,1));geo.computeVertexNormals();const m=new T.Mesh(geo,rampMat.clone());m.material.side=T.DoubleSide;m.receiveShadow=true;arena.add(m);}
   const seatColors=[0x376c91,0x898875,0xb4a86e,0x699398,0x355174,0xb7683e,0x547362,0x78675e];
   const seats=new T.InstancedMesh(new T.SphereGeometry(.43,5,4),material(0xffffff,.05,.85),24000);let count=0;const dummy=new T.Object3D(),color=new T.Color();
   for(let tier=0;tier<3;tier++){
@@ -162,7 +162,7 @@ export function createArena(scene){
     const ring=new T.Mesh(new T.TorusGeometry(p.large?1.18:.56,.055,6,32),glow(0xffbb41,2.2));ring.rotation.x=Math.PI/2;ring.position.y=.075;group.add(ring);
     const core=cylinder(group,p.large?.72:.28,.1,[0,.08,0],glow(0xffd66a,2));
     if(p.large){const orb=new T.Mesh(new T.OctahedronGeometry(.42),glow(0xffc247,2.4));orb.position.y=.9;group.add(orb);core.userData.orb=orb;}
-    return {...p,group,ring,core,cooldown:0};
+    return {...p,group,ring,core};
   });
   return {arena,pads};
 }

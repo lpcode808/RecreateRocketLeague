@@ -5,15 +5,18 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BALL_RADIUS, BLUE, ORANGE, clamp } from './config.js';
-import { containCamera, smoothHeading } from './camera.js';
+import { CameraRig, containCamera } from './camera.js';
 import { createCar, createBall, canvasTexture } from './assets.js';
 import { createArena } from './arena.js';
 import { Effects } from './effects.js';
+// Rocket League's field of view is horizontal and tops out at 110 degrees. Three.js
+// wants a vertical angle, so derive it from the window shape.
+export const verticalFov=(aspect,horizontal=105)=>clamp(2*Math.atan(Math.tan(horizontal*Math.PI/360)/aspect)*180/Math.PI,52,80);
 export class Renderer{
   constructor(container){
     this.scene=new T.Scene();this.scene.background=new T.Color(0x263e59);this.scene.fog=new T.FogExp2(0x263e59,.0015);
     this.renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});this.renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));this.renderer.setSize(innerWidth,innerHeight);this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=T.PCFSoftShadowMap;this.renderer.toneMapping=T.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.15;container.appendChild(this.renderer.domElement);this.renderer.domElement.setAttribute('aria-label','3D rocket car soccer arena');
-    this.camera=new T.PerspectiveCamera(90,innerWidth/innerHeight,.08,650);this.camera.position.set(0,4,74);this.look=new T.Vector3(0,1,55);this.lastForward=new T.Vector3(0,0,-1);this.cameraMode='chase';this.shake=0;this.quality='high';
+    this.camera=new T.PerspectiveCamera(verticalFov(innerWidth/innerHeight),innerWidth/innerHeight,.08,650);this.rig=new CameraRig();this.cameraMode='chase';this.shake=0;this.quality='high';
     const pmrem=new T.PMREMGenerator(this.renderer),env=new RoomEnvironment();this.scene.environment=pmrem.fromScene(env,.02).texture;env.dispose();pmrem.dispose();this.scene.environmentIntensity=.45;
     this.scene.add(new T.HemisphereLight(0xb5d3ff,0x354629,.95));
     const sun=new T.DirectionalLight(0xffeed5,1.6);sun.position.set(-65,100,35);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-115,right:115,top:130,bottom:-130,near:1,far:300});sun.shadow.bias=-.0002;sun.shadow.normalBias=.025;this.scene.add(sun);this.sun=sun;
@@ -32,39 +35,36 @@ export class Renderer{
   }
   resize(){this.camera.aspect=innerWidth/innerHeight;this.camera.updateProjectionMatrix();this.renderer.setSize(innerWidth,innerHeight);this.composer.setSize(innerWidth,innerHeight);}
   setQuality(q){this.quality=q;const ratio=q==='high'?Math.min(devicePixelRatio,1.5):1;this.renderer.setPixelRatio(ratio);this.composer.setPixelRatio(ratio);this.bloom.enabled=q==='high';this.renderer.shadowMap.enabled=q==='high';this.resize();}
-  update(physics,dt,paused=false){
+  update(physics,dt,paused=false,alpha=1){
     this.time+=dt;this.frameCount++;
     for(let i=0;i<2;i++){
-      const car=physics.cars[i],visual=this.cars[i];visual.group.visible=car.demoTime<=0;visual.group.position.copy(car.body.translation());visual.group.quaternion.copy(car.body.rotation());visual.flame.visible=car.boosting&&!paused;
-      const shadow=this.carShadows[i];shadow.position.set(visual.group.position.x,.027,visual.group.position.z);shadow.material.opacity=car.demoTime>0?0:Math.max(0,.9-visual.group.position.y*.15);shadow.rotation.z=-new T.Euler().setFromQuaternion(visual.group.quaternion,'YXZ').y;
+      const car=physics.cars[i],visual=this.cars[i],pose=physics.pose(car.body,alpha),shown=car.demoTime<=0&&!car.absent;visual.group.visible=shown;visual.group.position.copy(pose.position);visual.group.quaternion.copy(pose.rotation);visual.flame.visible=car.boosting&&!paused;
+      const shadow=this.carShadows[i];shadow.position.set(visual.group.position.x,.027,visual.group.position.z);shadow.material.opacity=!shown?0:Math.max(0,.9-visual.group.position.y*.15);shadow.rotation.z=-new T.Euler().setFromQuaternion(visual.group.quaternion,'YXZ').y;
       visual.flame.scale.z=.8+Math.random()*.5;
-      visual.wheels.forEach(w=>{w.wheel.rotation.x-=car.speed*dt/.365;w.pivot.rotation.y=w.front?-car.steer*.35:0;});
+      if(!paused)visual.wheels.forEach(w=>{w.wheel.rotation.x-=car.forwardSpeed*dt/.365;w.pivot.rotation.y=w.front?-car.steer*.35:0;});
       const trail=this.trails[i];
-      if(car.boosting&&!paused){const q=visual.group.quaternion,nozzles=[];for(let n=0;n<2;n++){const p=new T.Vector3((n-.5)*.64,-.05,1.5).applyQuaternion(q).add(visual.group.position);nozzles.push(p);const velocity=new T.Vector3((Math.random()-.5)*2,(Math.random()-.5)*2,9+Math.random()*5).applyQuaternion(q);this.effects.emit(p,velocity,i===0?0x86c5ff:0xffb347,.16,.2+Math.random()*.2);}trail.history.unshift({points:nozzles,right:new T.Vector3(1,0,0).applyQuaternion(q)});trail.history.length=Math.min(trail.history.length,13);while(trail.history.length>1&&trail.history[0].points[0].distanceTo(trail.history.at(-1).points[0])>4.5)trail.history.pop();
+      if((car.boosting||car.supersonic)&&shown&&!paused){const q=visual.group.quaternion,nozzles=[];for(let n=0;n<2;n++){const p=new T.Vector3((n-.5)*.64,-.05,1.5).applyQuaternion(q).add(visual.group.position);nozzles.push(p);if(!car.boosting)continue;const velocity=new T.Vector3((Math.random()-.5)*2,(Math.random()-.5)*2,9+Math.random()*5).applyQuaternion(q);this.effects.emit(p,velocity,i===0?0x86c5ff:0xffb347,.16,.2+Math.random()*.2);}trail.history.unshift({points:nozzles,right:new T.Vector3(1,0,0).applyQuaternion(q)});trail.history.length=Math.min(trail.history.length,13);while(trail.history.length>1&&trail.history[0].points[0].distanceTo(trail.history.at(-1).points[0])>4.5)trail.history.pop();
         const positions=trail.mesh.geometry.attributes.position,colors=trail.mesh.geometry.attributes.color;let index=0;
         for(let j=0;j<trail.history.length-1;j++)for(let n=0;n<2;n++){const a=trail.history[j],b=trail.history[j+1],wa=.06*(1-j/13),wb=.06*(1-(j+1)/13),ap=a.points[n].clone().addScaledVector(a.right,wa),am=a.points[n].clone().addScaledVector(a.right,-wa),bp=b.points[n].clone().addScaledVector(b.right,wb),bm=b.points[n].clone().addScaledVector(b.right,-wb);for(const p of[ap,am,bp,am,bm,bp]){positions.setXYZ(index,p.x,p.y,p.z);const bright=(1-j/13)*1.8;colors.setXYZ(index,trail.color.r*bright,trail.color.g*bright,trail.color.b*bright);index++;}}positions.needsUpdate=colors.needsUpdate=true;trail.mesh.geometry.setDrawRange(0,index);
       }else if(!paused){trail.history.length=0;trail.mesh.geometry.setDrawRange(0,0);}
     }
-    const bp=physics.ball.translation(),bv=physics.ball.linvel();this.ball.position.copy(bp);this.ball.quaternion.copy(physics.ball.rotation());this.ballShadow.position.set(bp.x,.035,bp.z);this.ballShadow.material.opacity=clamp(1-bp.y/45,.12,1);this.ballShadow.scale.setScalar(1+bp.y*.02);this.ballRing.position.set(bp.x,.04,bp.z);
+    const ballPose=physics.pose(physics.ball,alpha),bp=ballPose.position,bv=physics.ball.linvel();this.ball.position.copy(bp);this.ball.quaternion.copy(ballPose.rotation);this.ball.visible=this.ballShadow.visible=this.ballRing.visible=physics.ball.isEnabled();this.ballShadow.position.set(bp.x,.035,bp.z);this.ballShadow.material.opacity=clamp(1-bp.y/45,.12,1);this.ballShadow.scale.setScalar(1+bp.y*.02);this.ballRing.position.set(bp.x,.04,bp.z);
     if(Math.hypot(bv.x,bv.y,bv.z)>25&&!paused){this.effects.emit(bp,{x:-bv.x*.12,y:.3,z:-bv.z*.12},0xc5d4d8,.6,.35);this.effects.smokeTrail(bp);}
-    for(const p of this.pads){const active=p.cooldown<=0;p.ring.material.emissiveIntensity=active?2.2:.05;p.core.visible=active;if(p.core.userData.orb){p.core.userData.orb.visible=active;p.core.userData.orb.rotation.y=this.time;p.core.userData.orb.position.y=.85+Math.sin(this.time*2)*.1;}}
+    for(const [i,p]of this.pads.entries()){const active=physics.pads.items[i].cooldown<=0;p.ring.material.emissiveIntensity=active?2.2:.05;p.core.visible=active;if(p.core.userData.orb){p.core.userData.orb.visible=active;p.core.userData.orb.rotation.y=this.time;p.core.userData.orb.position.y=.85+Math.sin(this.time*2)*.1;}}
     this.effects.update(paused?0:dt);
-    const car=physics.cars[0],pos=new T.Vector3().copy(car.body.translation()),q=new T.Quaternion().copy(car.body.rotation());
-    let forward=new T.Vector3(0,0,-1).applyQuaternion(q);forward.y=0;if(forward.lengthSq()>.15){const heading=smoothHeading(this.lastForward,forward.normalize(),1-Math.exp(-dt*7));this.lastForward.set(heading.x,0,heading.z);}forward=this.lastForward.clone();
-    if(this.cameraMode==='ball'){const toward=new T.Vector3().copy(bp).sub(pos);toward.y=0;if(toward.length()>3){const heading=smoothHeading(forward,toward.normalize(),.95);forward.set(heading.x,0,heading.z);}}
-    const speed=car.speed,desired=pos.clone().addScaledVector(forward,-(5.4+speed*.02));desired.y=pos.y+2.2+Math.min(speed*.006,.3);
-    if(this.cameraMode==='ball'){const elevation=clamp(bp.y-pos.y,0,30);desired.addScaledVector(forward,-elevation*.15);desired.y+=elevation*.12;}
-    const velocity=new T.Vector3().copy(car.body.linvel());desired.addScaledVector(velocity,.1);
-    Object.assign(desired,containCamera(desired));
-    if(car.demoTime>0)desired.set(0,18,70);
-    this.camera.position.lerp(desired,1-Math.exp(-dt*8));const lookTarget=pos.clone().addScaledVector(forward,15);lookTarget.y+=2;
-    lookTarget.addScaledVector(velocity,.065);
-    if(this.cameraMode==='ball'){lookTarget.lerp(new T.Vector3().copy(bp),.65);lookTarget.y=Math.min(lookTarget.y,pos.y+8);}
-    this.look.lerp(lookTarget,1-Math.exp(-dt*12));this.camera.lookAt(this.look);
-    if(this.shake>.001){this.camera.position.x+=(Math.random()-.5)*this.shake;this.camera.position.y+=(Math.random()-.5)*this.shake;this.shake*=Math.exp(-dt*6);}
-    Object.assign(this.camera.position,containCamera(this.camera.position));
-    const targetFov=90+(car.boosting?5:0);this.camera.fov+=(targetFov-this.camera.fov)*(1-Math.exp(-dt*3));this.camera.updateProjectionMatrix();
+    const car=physics.cars[0];
+    // Hold the last view on the wreck until a demolished car respawns.
+    if(car.demoTime<=0){if(this.wasDemoed)this.snap(physics);else if(dt>0)this.rig.update(dt,this.cameraView(physics,alpha));}
+    this.wasDemoed=car.demoTime>0;
+    this.camera.position.copy(this.rig.position);
+    if(this.shake>.001){this.camera.position.x+=(Math.random()-.5)*this.shake;this.camera.position.y+=(Math.random()-.5)*this.shake;Object.assign(this.camera.position,containCamera(this.camera.position));this.shake*=Math.exp(-dt*6);}
+    this.camera.up.copy(this.rig.up);this.camera.lookAt(this.rig.target);
+    const targetFov=verticalFov(this.camera.aspect)+(car.boosting?4:0);this.camera.fov+=(targetFov-this.camera.fov)*(1-Math.exp(-dt*3));this.camera.updateProjectionMatrix();
     this.composer.render();
   }
-  snap(physics){const p=physics.cars[0].body.translation();this.lastForward.set(0,0,-1);this.camera.position.set(p.x,p.y+2.7,p.z+6.4);this.look.set(p.x,p.y+.8,p.z-5);}
+  cameraView(physics,alpha=1){
+    const car=physics.cars[0],{position,rotation}=physics.pose(car.body,alpha),velocity=new T.Vector3().copy(car.body.linvel());
+    return {position,rotation,velocity,grounded:car.grounded,normal:car.normal,speed:car.speed,mode:this.cameraMode,ball:physics.ball.isEnabled()?physics.pose(physics.ball,alpha).position:null};
+  }
+  snap(physics){this.rig.snap(this.cameraView(physics));}
 }

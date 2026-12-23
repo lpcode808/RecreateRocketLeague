@@ -28,7 +28,7 @@ pnpm build
 
 Local URL: **http://127.0.0.1:5173/**. A server was left running at handoff time; check before starting another. Stack: modern JavaScript, Vite 7.3.5, Three.js 0.180.0, Rapier compat 0.19.0. Node 20.19+ or 22.12+, pnpm 10. No TypeScript or framework migration is needed.
 
-Audio starts on a user gesture. Losing browser/window focus pauses the game, which also affects automation. The pause menu selects 1v1 or solo practice and high/performance graphics. Solo practice currently retains timed match rules; it is not Rocket League's full free-play training system.
+Audio starts on a user gesture. Losing browser/window focus pauses the game, which also affects automation. The pause menu selects 1v1 or free play, bot difficulty and high/performance graphics. (Updated 2026-12-23; the dated section at the end supersedes older statements about handling, solo practice, gamepads and test counts.)
 
 Development builds expose `window.__game` with `physics`, `render`, `match`, `settings`, `controls`, `reset`, `action`, `simulate`, and `snapshot`. Production builds omit this interface. Use it to place reproducible scenarios, then exercise ordinary keyboard input too. To run deterministic simulation without the animation loop advancing it, set `settings.paused = true` directly; calling `action('pause')` also opens the menu. `simulate(input)` advances one 1/120-second tick. It respects the current match phase, so set `match.phase = 'playing'` for an immediate scenario. Changing settings directly is test setup, not UI verification.
 
@@ -36,18 +36,21 @@ Development builds expose `window.__game` with `physics`, `render`, `match`, `se
 
 | File | Responsibility |
 | --- | --- |
-| `src/main.js` | Fixed-step simulation, input buffering, pad pickups, mode state, integration and event effects |
-| `src/physics.js` | Rapier arena/car/ball bodies, wheel raycasts, traction, jumping/flips, impact assistance, demolitions and bot decisions |
-| `src/config.js` | World constants, timing, colors and 34 pad locations |
-| `src/match.js` | Pure match state, scoring, clock, kickoff, overtime and winner |
-| `src/controls.js` | Keyboard state, one-shot actions, jump edge and blur handling |
-| `src/render.js` | Renderer, lights, camera, model synchronization, shadows, boost ribbons and postprocessing |
+| `src/main.js` | Fixed-step loop, input buffering, mode state, integration and event effects |
+| `src/physics.js` | Rapier arena/car/ball bodies, wheel raycasts, traction, ramp following, jumping/flips, self-righting, ball hits, bumps, demolitions, containment and pose interpolation |
+| `src/config.js` | World constants, handling curves, timing, colors, kickoff spots and 34 pad locations |
+| `src/match.js`, `src/stats.js` | Pure match state, scoring, clock, overtime; shots, saves, own goals and touches |
+| `src/pads.js`, `src/predict.js`, `src/bot.js` | Boost pickup and cooldowns; ball prediction; bot decisions and difficulty levels |
+| `src/controls.js`, `src/gamepad.js`, `src/touch.js` | Keyboard/mouse state, controller mapping, touch; one-shot actions, jump edge and blur handling |
+| `src/camera.js` | Camera containment and the car/ball camera rig |
+| `src/settings.js` | Saved graphics, sound, camera, mode and difficulty |
+| `src/render.js` | Renderer, lights, model synchronization, shadows, boost ribbons and postprocessing |
 | `src/assets.js` | Procedural car and paneled ball, geometry/material/texture helpers |
 | `src/arena.js` | Stadium, turf, seating/crowd instances, goals, pads and surrounding decoration |
-| `src/arena-geometry.js` | Corner ramp samples shared by collision and rendering |
+| `src/arena-geometry.js` | Floor/ceiling curves shared by collision and rendering, solid walls, and point containment |
 | `src/effects.js` | Pooled particles, ball smoke, goal shockwaves and synthesized audio |
 | `src/ui.js`, `src/style.css` | HUD, pause panel, controls, messages and responsive styling |
-| `tests/game.test.js` | 13 deterministic Node/Rapier regression tests |
+| `tests/*.test.js` | Deterministic Node/Rapier tests: `handling` (reference values), `reliability` (stuck/escape cases), `gameplay` (rules, bots, pads, stats), `controls`, `camera`, `touch`, `game` |
 
 World axes: Y up; player car points toward negative Z at kickoff. Blue starts at positive Z and scores through the negative-Z orange goal. Orange is the reverse. Source simulation units are divided by **50** for scene coordinates; speed HUD conversion is scene speed × 1.8 for km/h. Physics uses a fixed 120 Hz timestep.
 
@@ -143,3 +146,23 @@ Desktop keyboard bindings and default graphics remain unchanged. Quality switchi
 ## 2026-09-04 — "How It Was Built" page
 
 Added `public/how-it-was-built/index.html` plus twelve resized screenshots under `public/how-it-was-built/img/`. It is a plain-language, timestamped play-by-play of the five Codex sessions above, written for non-technical readers and retold from the raw session logs in `~/.codex/sessions/2026/09/04/` (23 threads, about 80 MB). Vite copies `public/` into `dist/`, so the page ships with the game at `/how-it-was-built/` on Pages; README links to it. It is static, self-contained, uses the portfolio's default font stack, and has no dependency on the game code. Uncommitted at time of writing. If game facts change (test counts, controls), the page describes the evening of 2026-09-04 and should not be updated to match; add a new entry instead.
+
+## 2026-12-23 — core mechanics rebuild, free play, controller
+
+Justin asked for a deep dive on reliability and function of the basic Rocket League mechanics, then more basic functionality. Work is on `claude/magical-shannon-qjhvfn`, committed and pushed there; not merged to `main`, so Pages still serves the older build. No pull request was opened.
+
+**Approach:** measured the old build against RocketSim's published constants first, then replaced what was off. `docs/VERIFICATION.md` has the before/after table.
+
+**Rebuilt:** driving (curvature steering, throttle/brake/coast curves, handbrake), jumps and dodges, aerial torque, ball restitution and hit force, bumps/demolitions, pad positions and radii, self-righting, wall and ceiling curves, camera, bot. **Added:** free play with ball-to-car, five kickoff spots, three difficulties, controller and mouse input, match stats, off-screen ball arrow, saved settings, render interpolation, an error screen instead of a silent freeze.
+
+**Avoid regressions:**
+
+- A Rapier `contactPair` can list manifolds with zero solver contacts. Check `numSolverContacts()>0`, or the ball gets hit from about 0.4 away.
+- Collider count drives step cost. Building the ramps from convex hulls cost 0.8 ms per step; one trimesh plus `containPoint` costs about 0.15 ms.
+- The trimesh is a thin surface. `containPoint` is what keeps bodies from ending up behind it; keep it matched to `arenaCurves()`.
+- Wheels must follow a ramp's curvature (`car.bend`). Relying on suspension alone made cars lose most of their speed entering a wall.
+- Bots need the circling timeout and the stuck/back-out logic. Without them, bot matches had dead periods of over a minute.
+- Making All-Star detour for boost or dodge into every ball made it weaker than Pro in 15-minute samples. Compare difficulties over long runs, both ways round.
+- Ctrl+W cannot be blocked by a page. X is the documented powerslide; Ctrl stays for existing muscle memory.
+
+**Next:** human play. Handling numbers now match the reference, but nobody has played a match by hand since the rebuild, and the default Pro bot may be too strong for a new player. Physical controllers, real phones, Safari and sustained frame rate are also untested. Visual fidelity was not touched in this pass; the gaps listed above still stand.

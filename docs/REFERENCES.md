@@ -31,3 +31,7 @@ An independent reviewer inspected the new front/rear captures and probed flip ca
 ## Final pre-human-test stadium pass
 
 Revisited the same local official promotional capture, focusing on its recessed goal architecture, repeating metal supports and visible floodlight arrays. Compared the running baseline and revised goal from the same camera position `(25, 5, -80)`, looking at `(0, 8, -105)`. Added a tunnel shell with ribs, panel texture and illuminated edges, plus end-bowl floodlight banks. Reduced cage opacity and removed its face across the goal mouth. Batched static opaque architecture without changing the physics colliders. This is a qualitative reference-led refinement; lighting, stands, turf and the procedural car remain visibly simpler than the original.
+
+## Handling constants · 2026-12-23
+
+Car, ball, boost-pad, bump and demolition constants were read from RocketSim's `RLConst.h`, `Car.cpp`, `Ball.cpp` and `Arena.cpp` as packaged in the [rocketsim_rs](https://crates.io/crates/rocketsim_rs) 0.37.0 crate, then divided by 50 for this world's scale. No RocketSim code or collision meshes are included. Rapier's solver, the raycast suspension and the simplified arena curves still differ from that simulator, so matching constants do not guarantee matching motion.

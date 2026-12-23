@@ -82,3 +82,26 @@ This pass supersedes the older keyboard-only limitation above. Added an analog d
 - Isolated installed Chrome with mobile emulation exercised simultaneous stick/boost/jump through browser touch events, selective jump release, pointer cancellation, portrait pause and frozen match clock, landscape return with deliberate resume, and desktop B/P/Space controls. No page errors were reported.
 - Inspected rendered screenshots at 844×390, 667×375, 568×320, 1024×768 and portrait 390×844; desktop regression capture at 1440×900. Local ignored evidence and repeatable browser harness: `test-results/mobile-*.png`, `test-results/mobile-qa.mjs`.
 - Not verified: physical multi-thumb comfort, iOS Safari/Android browser behavior, display-cutout hardware or sustained phone FPS. Browser emulation is not real-device validation. Existing Rapier initialization and large-bundle warnings remain.
+
+## Core mechanics rebuild — 2026-12-23
+
+Reference values are RocketSim constants divided by 50. "Before" was measured on `main` with the same scripts.
+
+| Measurement | Before | After | Reference |
+| --- | --- | --- | --- |
+| Turn radius | 50–75% too wide at speed | within 1% at 5–45 u/s | turning curve |
+| Throttle only, 0 → 27 u/s | 3.16 s | 1.97 s | 1.97 s, integrated from the throttle curve |
+| Coast to a stop from 10 u/s | 2.1 s | 0.91 s | 0.95 s |
+| Aerial half turn (pitch / yaw / roll) | 1.4–2.1 s | 0.79 / 0.88 / 0.67 s | 0.79 / 0.87 / 0.64 s |
+| Vertical push from a nose-up dodge | +10.7 u/s | −0.1 u/s (gravity only) | 0 |
+| Ball bounce | 0.44 | 0.58 | 0.60 |
+| Speed entering a wall at 46 u/s | fell as low as 3–14 u/s | no sudden loss | — |
+| Ball hit without contact | from 0.38 away | none | — |
+| Car on its side, nose or tail | stuck without R | Space or throttle rights it | — |
+
+- **57/57 tests pass; production build passes** with the existing large-chunk warning. New tests cover the values above plus containment, recovery, pads, demolitions, stats, kickoffs, controller, settings and camera framing.
+- Stress runs: 0 of 300 ball launches escaped, 0 of 60 random drives left the arena, 0 of 60 cars and 0 of 120 balls lodged at the goal mouth, 0 of 135 shots into the net went uncounted. The original build failed 2 of 60 drives and 3 of 60 goal-mouth attempts.
+- Bots, 12 simulated minutes each: All-Star–Pro 26–10, Pro–Rookie 20–1, Rookie–Pro 4–22. Longest gap between touches was 10 s; the old build had a 103 s dead ball. These compare bots with each other and say nothing about difficulty for a person.
+- Physics costs about 0.13–0.20 ms per 120 Hz step here, similar to before.
+- Chromium with software rendering: kickoff, drive, boost, flip, ball cam, wall, corner, ceiling, high ball, goal, demolition and respawn, full time, free play, High and Performance were rendered and inspected at 960–1280 px wide. Touch was driven through browser touch events at 740×360 and in portrait. A simulated standard gamepad drove, jumped, boosted, switched camera and operated the menu; unplugging it paused the game. Settings survived a reload. No page errors.
+- **Not verified:** human play and feel, physical controllers, real phones, Safari and Firefox, frame rate on real graphics hardware, or comparison with recordings of the original game.
